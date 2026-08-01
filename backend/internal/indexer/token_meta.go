@@ -13,6 +13,7 @@ import (
 	ethcommon "github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/leap/backend/common"
+	"github.com/leap/backend/internal/marketcache"
 	"github.com/leap/backend/internal/model"
 )
 
@@ -174,7 +175,11 @@ func (s *Scanner) ensureTokenRecord(ctx context.Context, tokenAddr ethcommon.Add
 	if token == nil {
 		return nil
 	}
-	return model.UpsertToken(token)
+	if err := model.UpsertToken(token); err != nil {
+		return err
+	}
+	marketcache.InvalidateAfterMutation([]string{token.Address}, nil)
+	return nil
 }
 
 // prepareTokenRecord builds a token upsert payload without writing (for transactional apply).
@@ -281,7 +286,9 @@ func (s *Scanner) BackfillTokenCreators(ctx context.Context) error {
 		s.syncCreatorFromChain(ctx, token, tokenAddr)
 		if err := model.UpsertToken(token); err != nil {
 			common.SysError(fmt.Sprintf("indexer backfill creator save %s: %v", raw, err))
+			continue
 		}
+		marketcache.InvalidateAfterMutation([]string{raw}, nil)
 	}
 	return nil
 }

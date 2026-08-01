@@ -7,22 +7,55 @@ import (
 
 	"github.com/leap/backend/internal/dto"
 	"github.com/leap/backend/internal/indexer"
+	"github.com/leap/backend/internal/marketcache"
 	"github.com/leap/backend/internal/model"
 )
 
 const maxTrendingScan = 500
 
 func ListNewTokens(query dto.NewTokensQuery) ([]dto.TokenNewResponse, error) {
-	return listTokenResponses(dtoToTokenFilter(query), query.SortField, query.SortOrder, false)
+	cacheKey := marketcache.TokenListKey(
+		"new",
+		query.Type, query.PageNum, query.PageSize, query.Market, query.Leverage, query.Direction,
+		query.SortField, query.SortOrder,
+		query.MarketCapMin, query.MarketCapMax,
+		query.TradeVolume24hMin, query.TradeVolume24hMax,
+		query.TradeCount24hMin, query.TradeCount24hMax,
+		query.BuyCount24hMin, query.BuyCount24hMax,
+		query.SellCount24hMin, query.SellCount24hMax,
+		query.LiquidityMin, query.LiquidityMax,
+	)
+	if cached, ok := marketcache.GetTokenList(cacheKey); ok {
+		return cached, nil
+	}
+	out, err := listTokenResponses(dtoToTokenFilter(query), query.SortField, query.SortOrder, false)
+	if err != nil {
+		return nil, err
+	}
+	marketcache.SetTokenList(cacheKey, out)
+	return out, nil
 }
 
 func ListTrendingTokens(query dto.TrendingTokensQuery) ([]dto.TokenNewResponse, error) {
+	cacheKey := marketcache.TokenListKey(
+		"trending",
+		query.Search, query.Market, query.Leverage, query.Direction,
+		query.SortField, query.SortOrder, query.PageNum, query.PageSize,
+	)
+	if cached, ok := marketcache.GetTokenList(cacheKey); ok {
+		return cached, nil
+	}
 	filter := dtoToTrendingFilter(query)
 	if filter.SortField == "" {
 		filter.SortField = "tradeVolume"
 		filter.SortOrder = "desc"
 	}
-	return listTokenResponses(filter, filter.SortField, filter.SortOrder, true)
+	out, err := listTokenResponses(filter, filter.SortField, filter.SortOrder, true)
+	if err != nil {
+		return nil, err
+	}
+	marketcache.SetTokenList(cacheKey, out)
+	return out, nil
 }
 
 func listTokenResponses(

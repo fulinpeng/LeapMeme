@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	ethcommon "github.com/ethereum/go-ethereum/common"
+	"github.com/leap/backend/internal/marketcache"
 	"github.com/leap/backend/internal/model"
 )
 
@@ -34,7 +35,12 @@ func SyncTokenBondingCurve(ctx context.Context, address string) error {
 	scanner.syncBondingCurveFromChain(ctx, token, ethcommon.HexToAddress(address))
 	scanner.syncTokenGraduation(ctx, token, ethcommon.HexToAddress(address))
 	scanner.refreshTokenMarketFields(ctx, token, ethcommon.HexToAddress(address))
-	return model.UpsertToken(token)
+	if err := model.UpsertToken(token); err != nil {
+		return err
+	}
+	// Detail/trades keys only: list caches expire via short TTL to avoid thrashing on read-path sync.
+	marketcache.InvalidateToken(address)
+	return nil
 }
 
 // SyncTokenCreatorFromChain refreshes tokens.creator from on-chain creatorOf.
@@ -61,5 +67,9 @@ func SyncTokenCreatorFromChain(ctx context.Context, address string) error {
 	defer scanner.Close()
 
 	scanner.syncCreatorFromChain(ctx, token, ethcommon.HexToAddress(address))
-	return model.UpsertToken(token)
+	if err := model.UpsertToken(token); err != nil {
+		return err
+	}
+	marketcache.InvalidateToken(address)
+	return nil
 }

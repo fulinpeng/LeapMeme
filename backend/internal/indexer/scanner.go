@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/leap/backend/common"
 	"github.com/leap/backend/internal/kline"
+	"github.com/leap/backend/internal/marketcache"
 	"github.com/leap/backend/internal/model"
 	"gorm.io/gorm"
 )
@@ -169,6 +170,26 @@ func (s *Scanner) afterBlockCommit(ctx context.Context, mut *blockMutation) {
 			common.SysError(fmt.Sprintf("indexer market sync %s: %v", addr.Hex(), err))
 		}
 	}
+
+	tokenAddrs := make([]string, 0, len(mut.tokens)+len(mut.creatorUpdates)+len(mut.marketSync))
+	for _, t := range mut.tokens {
+		if t != nil {
+			tokenAddrs = append(tokenAddrs, t.Address)
+		}
+	}
+	for _, upd := range mut.creatorUpdates {
+		tokenAddrs = append(tokenAddrs, upd.address)
+	}
+	for _, addr := range mut.marketSync {
+		tokenAddrs = append(tokenAddrs, addr.Hex())
+	}
+	tradeAddrs := make([]string, 0, len(mut.trades))
+	for _, trade := range mut.trades {
+		if trade != nil {
+			tradeAddrs = append(tradeAddrs, trade.TokenAddress)
+		}
+	}
+	marketcache.InvalidateAfterMutation(tokenAddrs, tradeAddrs)
 }
 
 // collectBlock gathers all mutations for a block via RPC; no DB writes.

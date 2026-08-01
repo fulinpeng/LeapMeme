@@ -8,6 +8,7 @@ import (
 	"github.com/leap/backend/common"
 	"github.com/leap/backend/internal/dto"
 	"github.com/leap/backend/internal/indexer"
+	"github.com/leap/backend/internal/marketcache"
 	"github.com/leap/backend/internal/model"
 	"github.com/leap/backend/pkg/apperror"
 )
@@ -20,6 +21,10 @@ func GetTokenDetailWithContext(ctx context.Context, address string) (*dto.TokenD
 	address = strings.TrimSpace(address)
 	if address == "" {
 		return nil, apperror.Validation("address is required")
+	}
+
+	if cached, ok := marketcache.GetTokenDetail(address); ok {
+		return cached, nil
 	}
 
 	if err := indexer.SyncTokenBondingCurve(ctx, address); err != nil {
@@ -39,7 +44,9 @@ func GetTokenDetailWithContext(ctx context.Context, address string) (*dto.TokenD
 		return nil, err
 	}
 
-	return toTokenDetailResponse(*token, stats), nil
+	out := toTokenDetailResponse(*token, stats)
+	marketcache.SetTokenDetail(address, out)
+	return out, nil
 }
 
 func toTokenDetailResponse(token model.Token, stats model.TokenDetailStats) *dto.TokenDetailResponse {
