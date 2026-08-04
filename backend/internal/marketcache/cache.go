@@ -13,26 +13,31 @@ import (
 )
 
 const (
-	nsTokenList    cachex.Namespace = "market:token_list"
-	nsLatestTrades cachex.Namespace = "market:latest_trades"
-	nsTokenTrades  cachex.Namespace = "market:token_trades"
-	nsTokenDetail  cachex.Namespace = "market:token_detail"
+	nsTokenList       cachex.Namespace = "market:token_list"
+	nsLatestTrades    cachex.Namespace = "market:latest_trades"
+	nsTokenTrades     cachex.Namespace = "market:token_trades"
+	nsTokenDetail     cachex.Namespace = "market:token_detail"
+	nsAccountMarkets  cachex.Namespace = "market:account_markets"
 
-	ttlTokenList    = 15 * time.Second
-	ttlLatestTrades = 5 * time.Second
-	ttlTokenTrades  = 10 * time.Second
-	ttlTokenDetail  = 10 * time.Second
+	ttlTokenList       = 15 * time.Second
+	ttlLatestTrades    = 5 * time.Second
+	ttlTokenTrades     = 10 * time.Second
+	ttlTokenDetail     = 10 * time.Second
+	ttlAccountMarkets  = 5 * time.Minute
 
 	memCapacity = 1024
+
+	accountMarketsKey = "all"
 )
 
 var (
 	initOnce sync.Once
 
-	tokenListCache    *cachex.HybridCache[[]dto.TokenNewResponse]
-	latestTradesCache *cachex.HybridCache[[]dto.TradeLatestResponse]
-	tokenTradesCache  *cachex.HybridCache[[]dto.TokenTradeResponse]
-	tokenDetailCache  *cachex.HybridCache[dto.TokenDetailResponse]
+	tokenListCache      *cachex.HybridCache[[]dto.TokenNewResponse]
+	latestTradesCache   *cachex.HybridCache[[]dto.TradeLatestResponse]
+	tokenTradesCache    *cachex.HybridCache[[]dto.TokenTradeResponse]
+	tokenDetailCache    *cachex.HybridCache[dto.TokenDetailResponse]
+	accountMarketsCache *cachex.HybridCache[[]dto.AccountMarketResponse]
 )
 
 func ensure() {
@@ -41,7 +46,12 @@ func ensure() {
 		latestTradesCache = newJSONCache[[]dto.TradeLatestResponse](nsLatestTrades)
 		tokenTradesCache = newJSONCache[[]dto.TokenTradeResponse](nsTokenTrades)
 		tokenDetailCache = newJSONCache[dto.TokenDetailResponse](nsTokenDetail)
+		accountMarketsCache = newJSONCache[[]dto.AccountMarketResponse](nsAccountMarkets)
 	})
+}
+
+func redisReady() bool {
+	return common.RedisEnabled && common.RDB != nil
 }
 
 func newJSONCache[V any](ns cachex.Namespace) *cachex.HybridCache[V] {
@@ -155,6 +165,27 @@ func SetTokenDetail(address string, v *dto.TokenDetailResponse) {
 	_ = tokenDetailCache.SetWithTTL(key, *v, ttlTokenDetail)
 }
 
+// --- account markets (/market/markets): HybridCache（Redis 优先，无 Redis 则内存）---
+
+func GetAccountMarkets() ([]dto.AccountMarketResponse, bool) {
+	ensure()
+	v, found, err := accountMarketsCache.Get(accountMarketsKey)
+	if err != nil || !found {
+		return nil, false
+	}
+	return cloneAccountMarkets(v), true
+}
+
+func SetAccountMarkets(v []dto.AccountMarketResponse) {
+	ensure()
+	_ = accountMarketsCache.SetWithTTL(accountMarketsKey, cloneAccountMarkets(v), ttlAccountMarkets)
+}
+
+func InvalidateAccountMarkets() {
+	ensure()
+	_, _ = accountMarketsCache.DeleteMany([]string{accountMarketsKey})
+}
+
 // --- invalidation (called after indexer DB commits) ---
 
 func InvalidateLists() {
@@ -244,11 +275,27 @@ func cloneTokenTrades(in []dto.TokenTradeResponse) []dto.TokenTradeResponse {
 	return out
 }
 
+func cloneAccountMarkets(in []dto.AccountMarketResponse) []dto.AccountMarketResponse {
+	if in == nil {
+		return []dto.AccountMarketResponse{}
+	}
+	out := make([]dto.AccountMarketResponse, len(in))
+	for i := range in {
+		out[i] = in[i]
+		if in[i].Leverage != nil {
+			lev := make([]dto.AccountLeverageTokenResponse, len(in[i].Leverage))
+			copy(lev, in[i].Leverage)
+			out[i].Leverage = lev
+		}
+	}
+	return out
+}
+
 // DebugInfo is for tests / ops; not exposed via API yet.
 func DebugInfo() string {
 	ensure()
 	mode := "memory"
-	if common.RedisEnabled && common.RDB != nil {
+	if redisReady() {
 		mode = "redis"
 	}
 	return fmt.Sprintf("marketcache backend=%s", mode)

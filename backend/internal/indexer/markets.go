@@ -6,32 +6,45 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/ethereum/go-ethereum"
 	ethcommon "github.com/ethereum/go-ethereum/common"
 	"github.com/leap/backend/internal/dto"
+	"github.com/leap/backend/internal/marketcache"
+	"golang.org/x/sync/singleflight"
 )
 
 const ltReadConcurrency = 12
 
-var (
-	marketsCache    []dto.AccountMarketResponse
-	marketsCacheAt  time.Time
-	marketsCacheMu  sync.RWMutex
-	marketsCacheTTL = 5 * time.Minute
-)
+var marketsFlight singleflight.Group
 
 // LoadAccountMarkets reads leveraged tokens from chain and groups by underlying.
+// Cached via HybridCache (Redis when enabled, otherwise in-process memory), TTL 5m.
+// singleflight collapses concurrent misses into one chain load.
 func LoadAccountMarkets(ctx context.Context, cfg Config) ([]dto.AccountMarketResponse, error) {
-	marketsCacheMu.RLock()
-	if len(marketsCache) > 0 && time.Since(marketsCacheAt) < marketsCacheTTL {
-		out := append([]dto.AccountMarketResponse(nil), marketsCache...)
-		marketsCacheMu.RUnlock()
-		return out, nil
+	if cached, ok := marketcache.GetAccountMarkets(); ok {
+		return cached, nil
 	}
-	marketsCacheMu.RUnlock()
 
+	v, err, _ := marketsFlight.Do("account_markets", func() (any, error) {
+		if cached, ok := marketcache.GetAccountMarkets(); ok {
+			return cached, nil
+		}
+		out, err := loadAccountMarketsFromChain(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		marketcache.SetAccountMarkets(out)
+		return out, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out, _ := v.([]dto.AccountMarketResponse)
+	return out, nil
+}
+
+func loadAccountMarketsFromChain(ctx context.Context, cfg Config) ([]dto.AccountMarketResponse, error) {
 	scanner, err := NewScanner(cfg)
 	if err != nil {
 		return nil, err
@@ -115,12 +128,6 @@ func LoadAccountMarkets(ctx context.Context, cfg Config) ([]dto.AccountMarketRes
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Symbol < out[j].Symbol
 	})
-
-	marketsCacheMu.Lock()
-	marketsCache = out
-	marketsCacheAt = time.Now()
-	marketsCacheMu.Unlock()
-
 	return out, nil
 }
 
@@ -243,10 +250,7 @@ func marketIconFor(symbol string) string {
 	return ""
 }
 
-// InvalidateMarketsCache clears the in-memory markets cache (for tests).
+// InvalidateMarketsCache clears the account-markets HybridCache entry (tests / ops).
 func InvalidateMarketsCache() {
-	marketsCacheMu.Lock()
-	marketsCache = nil
-	marketsCacheAt = time.Time{}
-	marketsCacheMu.Unlock()
+	marketcache.InvalidateAccountMarkets()
 }
