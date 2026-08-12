@@ -2,27 +2,18 @@ package service
 
 import (
 	"github.com/leap/backend/internal/dto"
-	"github.com/leap/backend/internal/marketcache"
 	"github.com/leap/backend/internal/model"
 )
 
 func ListLatestTrades() ([]dto.TradeLatestResponse, error) {
-	if cached, ok := marketcache.GetLatestTrades(); ok {
-		return cached, nil
-	}
 	trades, err := model.GetLatestTrades()
 	if err != nil {
 		return nil, err
 	}
-	out := mapLatestTrades(trades)
-	marketcache.SetLatestTrades(out)
-	return out, nil
+	return mapLatestTrades(trades), nil
 }
 
 func ListTokenTrades(tokenAddress string) ([]dto.TokenTradeResponse, error) {
-	if cached, ok := marketcache.GetTokenTrades(tokenAddress); ok {
-		return cached, nil
-	}
 	trades, err := model.GetTradesByTokenAddress(tokenAddress)
 	if err != nil {
 		return nil, err
@@ -31,7 +22,6 @@ func ListTokenTrades(tokenAddress string) ([]dto.TokenTradeResponse, error) {
 	for _, trade := range trades {
 		out = append(out, toTokenTradeResponse(trade))
 	}
-	marketcache.SetTokenTrades(tokenAddress, out)
 	return out, nil
 }
 

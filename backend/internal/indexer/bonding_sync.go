@@ -39,7 +39,7 @@ func SyncTokenBondingCurve(ctx context.Context, address string) error {
 		return err
 	}
 	// Detail/trades keys only: list caches expire via short TTL to avoid thrashing on read-path sync.
-	marketcache.InvalidateToken(address)
+	marketcache.InvalidateTokenDetail(address)
 	return nil
 }
 
@@ -70,6 +70,6 @@ func SyncTokenCreatorFromChain(ctx context.Context, address string) error {
 	if err := model.UpsertToken(token); err != nil {
 		return err
 	}
-	marketcache.InvalidateToken(address)
+	marketcache.InvalidateTokenDetail(address)
 	return nil
 }

@@ -13,17 +13,13 @@ import (
 )
 
 const (
-	nsTokenList       cachex.Namespace = "market:token_list"
-	nsLatestTrades    cachex.Namespace = "market:latest_trades"
-	nsTokenTrades     cachex.Namespace = "market:token_trades"
-	nsTokenDetail     cachex.Namespace = "market:token_detail"
-	nsAccountMarkets  cachex.Namespace = "market:account_markets"
+	nsTokenList      cachex.Namespace = "market:token_list"
+	nsTokenDetail    cachex.Namespace = "market:token_detail"
+	nsAccountMarkets cachex.Namespace = "market:account_markets"
 
-	ttlTokenList       = 15 * time.Second
-	ttlLatestTrades    = 5 * time.Second
-	ttlTokenTrades     = 10 * time.Second
-	ttlTokenDetail     = 10 * time.Second
-	ttlAccountMarkets  = 5 * time.Minute
+	ttlTokenList      = 15 * time.Second
+	ttlTokenDetail    = 10 * time.Second
+	ttlAccountMarkets = 5 * time.Minute
 
 	memCapacity = 1024
 
@@ -34,8 +30,6 @@ var (
 	initOnce sync.Once
 
 	tokenListCache      *cachex.HybridCache[[]dto.TokenNewResponse]
-	latestTradesCache   *cachex.HybridCache[[]dto.TradeLatestResponse]
-	tokenTradesCache    *cachex.HybridCache[[]dto.TokenTradeResponse]
 	tokenDetailCache    *cachex.HybridCache[dto.TokenDetailResponse]
 	accountMarketsCache *cachex.HybridCache[[]dto.AccountMarketResponse]
 )
@@ -43,8 +37,6 @@ var (
 func ensure() {
 	initOnce.Do(func() {
 		tokenListCache = newJSONCache[[]dto.TokenNewResponse](nsTokenList)
-		latestTradesCache = newJSONCache[[]dto.TradeLatestResponse](nsLatestTrades)
-		tokenTradesCache = newJSONCache[[]dto.TokenTradeResponse](nsTokenTrades)
 		tokenDetailCache = newJSONCache[dto.TokenDetailResponse](nsTokenDetail)
 		accountMarketsCache = newJSONCache[[]dto.AccountMarketResponse](nsAccountMarkets)
 	})
@@ -97,46 +89,6 @@ func TokenListKey(kind string, parts ...string) string {
 	return b.String()
 }
 
-// --- latest trades ---
-
-func GetLatestTrades() ([]dto.TradeLatestResponse, bool) {
-	ensure()
-	v, found, err := latestTradesCache.Get("all")
-	if err != nil || !found {
-		return nil, false
-	}
-	return cloneLatestTrades(v), true
-}
-
-func SetLatestTrades(v []dto.TradeLatestResponse) {
-	ensure()
-	_ = latestTradesCache.SetWithTTL("all", cloneLatestTrades(v), ttlLatestTrades)
-}
-
-// --- token trades ---
-
-func GetTokenTrades(address string) ([]dto.TokenTradeResponse, bool) {
-	ensure()
-	key := normalizeAddr(address)
-	if key == "" {
-		return nil, false
-	}
-	v, found, err := tokenTradesCache.Get(key)
-	if err != nil || !found {
-		return nil, false
-	}
-	return cloneTokenTrades(v), true
-}
-
-func SetTokenTrades(address string, v []dto.TokenTradeResponse) {
-	ensure()
-	key := normalizeAddr(address)
-	if key == "" {
-		return
-	}
-	_ = tokenTradesCache.SetWithTTL(key, cloneTokenTrades(v), ttlTokenTrades)
-}
-
 // --- token detail ---
 
 func GetTokenDetail(address string) (*dto.TokenDetailResponse, bool) {
@@ -165,7 +117,7 @@ func SetTokenDetail(address string, v *dto.TokenDetailResponse) {
 	_ = tokenDetailCache.SetWithTTL(key, *v, ttlTokenDetail)
 }
 
-// --- account markets (/market/markets): HybridCache（Redis 优先，无 Redis 则内存）---
+// --- account markets (/market/markets) ---
 
 func GetAccountMarkets() ([]dto.AccountMarketResponse, bool) {
 	ensure()
@@ -193,32 +145,23 @@ func InvalidateLists() {
 	_ = tokenListCache.Purge()
 }
 
-func InvalidateLatestTrades() {
-	ensure()
-	_, _ = latestTradesCache.DeleteMany([]string{"all"})
-}
-
-func InvalidateToken(address string) {
+func InvalidateTokenDetail(address string) {
 	ensure()
 	key := normalizeAddr(address)
 	if key == "" {
 		return
 	}
 	_, _ = tokenDetailCache.DeleteMany([]string{key})
-	_, _ = tokenTradesCache.DeleteMany([]string{key})
 }
 
-// InvalidateAfterMutation clears list caches and per-token entries touched by indexer writes.
+// InvalidateAfterMutation clears list caches and token detail entries touched by indexer writes.
 func InvalidateAfterMutation(tokenAddresses []string, tradeTokenAddresses []string) {
 	ensure()
-	hasListImpact := len(tokenAddresses) > 0 || len(tradeTokenAddresses) > 0
-	if !hasListImpact {
+	if len(tokenAddresses) == 0 && len(tradeTokenAddresses) == 0 {
 		return
 	}
 	InvalidateLists()
-	if len(tradeTokenAddresses) > 0 {
-		InvalidateLatestTrades()
-	}
+
 	seen := make(map[string]struct{}, len(tokenAddresses)+len(tradeTokenAddresses))
 	for _, a := range tokenAddresses {
 		a = normalizeAddr(a)
@@ -229,7 +172,7 @@ func InvalidateAfterMutation(tokenAddresses []string, tradeTokenAddresses []stri
 			continue
 		}
 		seen[a] = struct{}{}
-		InvalidateToken(a)
+		InvalidateTokenDetail(a)
 	}
 	for _, a := range tradeTokenAddresses {
 		a = normalizeAddr(a)
@@ -240,7 +183,7 @@ func InvalidateAfterMutation(tokenAddresses []string, tradeTokenAddresses []stri
 			continue
 		}
 		seen[a] = struct{}{}
-		InvalidateToken(a)
+		InvalidateTokenDetail(a)
 	}
 }
 
@@ -253,24 +196,6 @@ func cloneTokenList(in []dto.TokenNewResponse) []dto.TokenNewResponse {
 		return []dto.TokenNewResponse{}
 	}
 	out := make([]dto.TokenNewResponse, len(in))
-	copy(out, in)
-	return out
-}
-
-func cloneLatestTrades(in []dto.TradeLatestResponse) []dto.TradeLatestResponse {
-	if in == nil {
-		return []dto.TradeLatestResponse{}
-	}
-	out := make([]dto.TradeLatestResponse, len(in))
-	copy(out, in)
-	return out
-}
-
-func cloneTokenTrades(in []dto.TokenTradeResponse) []dto.TokenTradeResponse {
-	if in == nil {
-		return []dto.TokenTradeResponse{}
-	}
-	out := make([]dto.TokenTradeResponse, len(in))
 	copy(out, in)
 	return out
 }
