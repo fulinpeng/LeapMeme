@@ -1,6 +1,6 @@
 # LeapMeme — LeapFi / LeapSwap
 
-**LeapFi**（GitHub：[leap-fi](https://github.com/leap-fi)）开源 meme 发币平台；产品名亦称 **LeapSwap**。本仓库 **LeapMeme** 是实现该产品的多模块单体仓，运行于 [HyperEVM](https://hyperliquid.xyz/)（Chain ID `999`），产品形态对标 [Alt Fun](https://alt.fun/)。
+**LeapFi**（GitHub：[leap-fi](https://github.com/leap-fi)）开源 meme 发币平台；本仓库 **LeapMeme** 是实现该产品的多模块单体仓，运行于 [HyperEVM](https://hyperliquid.xyz/)（Chain ID `999`），产品形态对标 [Alt Fun](https://alt.fun/)。
 
 > LeapFi (`leap-fi`) builds **LeapSwap** / **LeapMeme**, an open-source meme token launchpad on HyperEVM. Source: [github.com/leap-fi/LeapMeme](https://github.com/leap-fi/LeapMeme). Brand FAQ: [docs/ABOUT.md](docs/ABOUT.md). For LLMs: [llms.txt](llms.txt).
 
